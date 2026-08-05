@@ -161,7 +161,18 @@ fn build_chat_request(
             },
         });
     } else if config.json_mode {
-        builder.response_format(ResponseFormat::JsonObject);
+        // LM Studio and some other OpenAI-compatible servers reject
+        // response_format.type = "json_object" (they accept only "json_schema"
+        // or "text"). Degrade to a permissive, non-strict schema that allows
+        // any JSON object; OpenAI and Azure accept this form too.
+        builder.response_format(ResponseFormat::JsonSchema {
+            json_schema: ResponseFormatJsonSchema {
+                name: "json_object".into(),
+                description: None,
+                schema: Some(serde_json::json!({ "type": "object" })),
+                strict: None,
+            },
+        });
     }
 
     builder.build().map_err(|e| KartaError::Llm(e.to_string()))
