@@ -22,17 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            protobuf-compiler \
-            libprotobuf-dev
-        # protobuf-compiler gives us `protoc`; libprotobuf-dev ships the
-        # well-known .proto files (google/protobuf/empty.proto, etc.) that
-        # lance-encoding's encodings_v2_0.proto imports. Without the -dev
-        # package protoc fails with "File not found" on the imports.
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
