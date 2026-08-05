@@ -1,0 +1,17 @@
+# Build artifacts (huge; rebuilt inside the image)
+/target
+**/target
+
+# VCS
+.git
+.gitignore
+
+# Local runtime state and secrets
+*.pid
+.env
+.env.*
+!.env.example
+.karta/
+
+# Editor / OS cruft
+.DS_Store
