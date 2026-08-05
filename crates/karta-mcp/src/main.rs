@@ -98,7 +98,6 @@ async fn serve(mock: bool) -> Result<()> {
 
     tracing::info!(
         store_dir = %config.store_dir(),
-        capture_host = %config.capture_host,
         capture_port = config.capture_port,
         precompact = config.precompact,
         "starting karta-mcp serve"
@@ -156,18 +155,13 @@ async fn serve(mock: bool) -> Result<()> {
     socket
         .set_reuseaddr(true)
         .with_context(|| "failed to set SO_REUSEADDR on HTTP capture socket")?;
-    let addr: std::net::SocketAddr = format!("{}:{}", config.capture_host, config.capture_port)
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{}", config.capture_port)
         .parse()
-        .with_context(|| {
-            format!(
-                "invalid HTTP capture bind address {}:{}",
-                config.capture_host, config.capture_port
-            )
-        })?;
+        .expect("127.0.0.1 with a valid port is a valid socket address");
     socket.bind(addr).with_context(|| {
         format!(
-            "failed to bind HTTP capture endpoint to {}:{}",
-            config.capture_host, config.capture_port
+            "failed to bind HTTP capture endpoint to 127.0.0.1:{}",
+            config.capture_port
         )
     })?;
     let listener = socket

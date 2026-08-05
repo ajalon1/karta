@@ -1,8 +1,6 @@
 //! HTTP capture endpoints used by Droid and Claude Code lifecycle hooks.
 //!
-//! The axum router binds to the host in `KARTA_CAPTURE_HOST` (default
-//! `127.0.0.1`; set `0.0.0.0` to accept connections from other hosts, e.g.
-//! when running inside a container). It exposes:
+//! The axum router is bound to `127.0.0.1` only. It exposes:
 //!
 //! - `POST /capture`: parse the incoming event JSON, map `hook_event_name` to
 //!   a server-side event type, and insert a durable row into `capture_queue`
