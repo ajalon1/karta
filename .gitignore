@@ -51,3 +51,5 @@ scripts/beam-poll.sh
 
 # Legacy PoC artifacts
 *.html
+
+serve1.pid
