@@ -1,0 +1,42 @@
+// For format details, see https://aka.ms/devcontainer.json
+{
+  "name": "karta",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+
+  // Build and run the karta-mcp image / compose from inside the container.
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+
+  // rustfmt/clippy/rust-analyzer arrive via rust-toolchain.toml; rustup
+  // auto-installs any missing components on first cargo invocation.
+  "customizations": {
+    "vscode": {
+      "extensions": ["rust-lang.rust-analyzer"]
+    }
+  },
+
+  // Named volumes so incremental builds survive container rebuilds and
+  // host/container artifacts never collide (matters on Apple Silicon,
+  // where host macOS and container linux/arm64 builds would otherwise
+  // share one target/ dir).
+  "mounts": [
+    "source=karta-target,target=${containerWorkspaceFolder}/target,type=volume",
+    "source=karta-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=karta-store,target=/data,type=volume"
+  ],
+
+  "remoteEnv": {
+    "KARTA_STORE_DIR": "/data"
+  },
+
+  // Capture endpoint, reachable from host-side lifecycle hooks when
+  // `karta-mcp serve` runs inside the container.
+  "forwardPorts": [3137],
+
+  // Warm the registry without a long first-create build.
+  "postCreateCommand": "cargo fetch"
+}
