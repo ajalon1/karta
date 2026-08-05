@@ -44,6 +44,29 @@ dev loop. If you have [`bacon`](https://github.com/Canop/bacon) installed,
 `bacon` in the project root runs `cargo check --all-targets` on every
 save.
 
+### Devcontainer
+
+A `.devcontainer/` configuration is committed for VS Code "Reopen in
+Container" and GitHub Codespaces. It builds on the same Debian bookworm
+Rust image lineage as the packaging `Dockerfile`, installs
+`pkg-config`/`libssl-dev`/`sqlite3` plus `cargo-nextest` (to match CI), and
+mounts three named volumes:
+
+- `karta-target` on `target/` — incremental builds survive container
+  rebuilds, and host (e.g. macOS) and container (linux/arm64) artifacts
+  never collide in one `target/` dir.
+- `karta-cargo-registry` on the cargo registry — shared build cache.
+- `karta-store` on `/data` (`KARTA_STORE_DIR`) — persists the SQLite
+  store when running `karta-mcp serve` inside the container.
+
+Port `3137` (the capture endpoint) is forwarded to the host. The
+`docker-outside-of-docker` feature lets you `docker build` the
+`karta-mcp:latest` image and run `docker compose` from inside the
+devcontainer.
+
+No LLM credentials are needed inside the container: the automated test
+suite runs on the mock provider, and live mode is opt-in via env vars.
+
 ## Code style
 
 - **Rust 2024 edition.** `cargo fmt` + `cargo clippy -- -D warnings` must
