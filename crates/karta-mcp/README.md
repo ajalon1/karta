@@ -32,6 +32,7 @@ All configuration is env-only (12-factor). The wrapper never reads `.env` files.
 | Variable                | Default          | Purpose                                      |
 | ----------------------- | ---------------- | -------------------------------------------- |
 | `KARTA_STORE_DIR`       | `~/.karta/store` | Directory holding `karta.db`                 |
+| `KARTA_CAPTURE_HOST`    | `127.0.0.1`      | IPv4 host the HTTP capture endpoint binds to. Set `0.0.0.0` to accept connections from other hosts (e.g. inside a container) |
 | `KARTA_CAPTURE_PORT`    | `3137`           | Port for the HTTP capture endpoint           |
 | `KARTA_PRECOMPACT`      | unset            | Set to `1` to opt in to `PreCompact` capture |
 | `OPENAI_API_BASE`       | —                | OpenAI-compatible endpoint for live mode     |
@@ -125,9 +126,55 @@ karta-mcp serve
 karta-mcp serve --mock
 ```
 
+## Docker
+
+A multi-stage `Dockerfile` and `docker-compose.yml` live at the **repository
+root**. The build stage compiles `karta-mcp` with the full Rust toolchain; the
+runtime stage is a `debian:bookworm-slim` image containing only the compiled
+binary plus `ca-certificates` and `libssl3` (SQLite is statically bundled). No
+Rust toolchain is installed on the host — you only need Docker.
+
+### Build
+
+```bash
+# From the repository root (the build context needs the whole workspace,
+# including vendor/ for the patched sqlite-vec).
+docker build -t karta-mcp:latest .
+```
+
+The first build compiles the whole workspace and is slow; subsequent builds
+reuse the Docker layer cache.
+
+### Run the HTTP capture endpoint (compose)
+
+```bash
+docker compose up -d        # builds if needed, starts serve --mock
+docker compose logs -f
+```
+
+Compose publishes `127.0.0.1:3137` and persists the store in the named volume
+`karta-store` (`/data` inside the container). The container sets
+`KARTA_CAPTURE_HOST=0.0.0.0` so the published port is reachable from the host —
+this is why the configurable bind host exists. Edit `docker-compose.yml` to drop
+`--mock` and set the LLM env vars for live mode.
+
+### Run as a Droid / Claude Code MCP server (stdio)
+
+The MCP tools (`karta_*`) speak over **stdio**, not HTTP, so they are not served
+by compose. Register an MCP server whose command runs a container attached to
+stdio (`docker run -i`):
+
+```bash
+droid mcp add karta-mcp -- \
+  docker run -i --rm -v karta-store:/data karta-mcp:latest serve --mock
+```
+
+The same `karta-store` volume can be shared with the compose service so both the
+stdio tools and the HTTP capture endpoint read/write one store.
+
 ## Capture / orient contract
 
-The HTTP endpoint is bound to `127.0.0.1:$KARTA_CAPTURE_PORT` (default `3137`) and is intended only for lifecycle hooks running on the same machine.
+The HTTP endpoint is bound to `$KARTA_CAPTURE_HOST:$KARTA_CAPTURE_PORT` (default `127.0.0.1:3137`) and is intended for lifecycle hooks running on the same machine. Set `KARTA_CAPTURE_HOST=0.0.0.0` only when you need to reach it from outside the host (for example a published port from a container).
 
 ### `POST /orient`
 

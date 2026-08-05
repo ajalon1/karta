@@ -8,9 +8,11 @@ use std::env;
 use std::path::Path;
 
 pub const ENV_STORE_DIR: &str = "KARTA_STORE_DIR";
+pub const ENV_CAPTURE_HOST: &str = "KARTA_CAPTURE_HOST";
 pub const ENV_CAPTURE_PORT: &str = "KARTA_CAPTURE_PORT";
 pub const ENV_PRECOMPACT: &str = "KARTA_PRECOMPACT";
 
+const DEFAULT_CAPTURE_HOST: &str = "127.0.0.1";
 const DEFAULT_CAPTURE_PORT: u16 = 3137;
 
 /// Wrapper configuration produced from the process environment.
@@ -18,6 +20,10 @@ const DEFAULT_CAPTURE_PORT: u16 = 3137;
 pub struct Config {
     /// `karta_core` configuration with `storage.data_dir` set from the env.
     pub core: karta_core::config::KartaConfig,
+    /// IPv4 host the HTTP capture endpoint binds to. Defaults to loopback
+    /// (`127.0.0.1`); set to `0.0.0.0` to accept connections from other hosts
+    /// (e.g. when running inside a container).
+    pub capture_host: String,
     /// Localhost HTTP capture endpoint port.
     pub capture_port: u16,
     /// Whether `PreCompact` capture events should trigger consolidation.
@@ -31,6 +37,7 @@ impl Config {
     /// variables and resolves paths.
     pub fn from_env() -> anyhow::Result<Self> {
         let data_dir = data_dir_from_env()?;
+        let capture_host = parse_capture_host(env::var(ENV_CAPTURE_HOST).ok())?;
         let capture_port = parse_capture_port(env::var(ENV_CAPTURE_PORT).ok())?;
         let precompact = parse_precompact(env::var(ENV_PRECOMPACT).ok());
 
@@ -39,6 +46,7 @@ impl Config {
 
         Ok(Self {
             core,
+            capture_host,
             capture_port,
             precompact,
         })
@@ -84,6 +92,26 @@ fn normalize_data_dir(dir: &str) -> anyhow::Result<String> {
         cwd.join(path)
     };
     Ok(abs.to_string_lossy().into_owned())
+}
+
+fn parse_capture_host(raw: Option<String>) -> anyhow::Result<String> {
+    match raw {
+        None => Ok(DEFAULT_CAPTURE_HOST.to_string()),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                return Ok(DEFAULT_CAPTURE_HOST.to_string());
+            }
+            // The capture socket is created with `TcpSocket::new_v4`, so the
+            // host must be a valid IPv4 address. Validate here to fail fast.
+            trimmed.parse::<std::net::Ipv4Addr>().map_err(|_| {
+                anyhow::anyhow!(
+                    "invalid {ENV_CAPTURE_HOST} value {s:?}: must be a valid IPv4 address (e.g. 127.0.0.1 or 0.0.0.0)"
+                )
+            })?;
+            Ok(trimmed.to_string())
+        }
+    }
 }
 
 fn parse_capture_port(raw: Option<String>) -> anyhow::Result<u16> {
@@ -146,6 +174,7 @@ mod tests {
         with_env(
             &[
                 (ENV_STORE_DIR, None),
+                (ENV_CAPTURE_HOST, None),
                 (ENV_CAPTURE_PORT, None),
                 (ENV_PRECOMPACT, None),
             ],
@@ -153,6 +182,7 @@ mod tests {
                 let home = env::var("HOME").expect("HOME should be set");
                 let cfg = Config::from_env().unwrap();
                 assert_eq!(cfg.store_dir(), format!("{home}/.karta/store"));
+                assert_eq!(cfg.capture_host, "127.0.0.1");
                 assert_eq!(cfg.capture_port, 3137);
                 assert!(!cfg.precompact);
             },
@@ -203,6 +233,44 @@ mod tests {
                 assert_eq!(cfg.capture_port, 4147);
             },
         );
+    }
+
+    #[test]
+    fn capture_host_override_is_honored() {
+        with_env(
+            &[
+                (ENV_STORE_DIR, None),
+                (ENV_CAPTURE_HOST, Some("0.0.0.0")),
+                (ENV_CAPTURE_PORT, None),
+                (ENV_PRECOMPACT, None),
+            ],
+            || {
+                let cfg = Config::from_env().unwrap();
+                assert_eq!(cfg.capture_host, "0.0.0.0");
+            },
+        );
+    }
+
+    #[test]
+    fn invalid_capture_host_fails_fast() {
+        for bad in ["not-an-ip", "256.1.1.1", "::1", "example.com"] {
+            with_env(
+                &[
+                    (ENV_STORE_DIR, None),
+                    (ENV_CAPTURE_HOST, Some(bad)),
+                    (ENV_CAPTURE_PORT, None),
+                    (ENV_PRECOMPACT, None),
+                ],
+                || {
+                    let err = Config::from_env().unwrap_err();
+                    let msg = err.to_string();
+                    assert!(
+                        msg.contains(ENV_CAPTURE_HOST),
+                        "error should mention {ENV_CAPTURE_HOST}: {msg}"
+                    );
+                },
+            );
+        }
     }
 
     #[test]

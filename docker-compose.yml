@@ -1,0 +1,36 @@
+# Runs the karta-mcp HTTP capture endpoint in a container with a persistent
+# store volume. This serves the /orient and /capture endpoints used by
+# host-side Droid / Claude Code lifecycle hooks.
+#
+# NOTE: the MCP stdio tools (karta_*) are NOT served over compose. Droid/Claude
+# launch the MCP server as a stdio subprocess; for that, register an MCP server
+# whose command is `docker run -i --rm ... karta-mcp serve`. See the README.
+services:
+  karta-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: karta-mcp:latest
+    # Published on host loopback only. Host hooks POST to 127.0.0.1:3137.
+    ports:
+      - "127.0.0.1:3137:3137"
+    environment:
+      KARTA_STORE_DIR: /data
+      KARTA_CAPTURE_HOST: 0.0.0.0
+      KARTA_CAPTURE_PORT: "3137"
+      # Opt in to PreCompact capture:
+      # KARTA_PRECOMPACT: "1"
+      # Live mode (also drop --mock from `command` below):
+      # OPENAI_API_BASE: http://host.docker.internal:1234/v1
+      # OPENAI_API_KEY: x
+      # KARTA_CORE_MODEL: your-chat-model
+      # KARTA_EMBEDDING_MODEL: your-embedding-model
+    volumes:
+      - karta-store:/data
+    # Default: deterministic mock providers, no LLM/keys required.
+    # For live mode use: command: ["serve"]
+    command: ["serve", "--mock"]
+    restart: unless-stopped
+
+volumes:
+  karta-store:
