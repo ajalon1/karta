@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use crate::clock::ClockContext;
@@ -241,11 +242,7 @@ impl Karta {
             }
         }
 
-        const DEFAULT_DIM: usize = 1536;
-        let embedding_dim = match llm.embed(&["karta-init-probe"]).await {
-            Ok(vectors) if !vectors.is_empty() && !vectors[0].is_empty() => vectors[0].len(),
-            _ => DEFAULT_DIM,
-        };
+        let embedding_dim = resolve_embedding_dim(llm.as_ref(), &config.storage.data_dir).await?;
 
         let sqlite_vec_store =
             SqliteVectorStore::new(&config.storage.data_dir, embedding_dim).await?;
@@ -442,5 +439,100 @@ impl Karta {
         config: &crate::llm::GenConfig,
     ) -> Result<crate::llm::ChatResponse> {
         self.llm.chat(messages, config).await
+    }
+}
+
+#[cfg(all(feature = "sqlite-vec", feature = "sqlite", feature = "openai"))]
+async fn resolve_embedding_dim(llm: &dyn LlmProvider, data_dir: &str) -> Result<usize> {
+    let db_path = Path::new(data_dir).join("karta.db");
+    if db_path.exists() {
+        return read_embedding_dim_from_db(&db_path);
+    }
+
+    llm.embed(&["karta-init-probe"])
+        .await
+        .ok()
+        .and_then(|vectors| vectors.first().filter(|vector| !vector.is_empty()).map(Vec::len))
+        .ok_or_else(|| {
+            KartaError::Config(
+                "embedding probe failed while creating a new store; refusing to guess a vector dimension".into(),
+            )
+        })
+}
+
+#[cfg(all(feature = "sqlite-vec", feature = "sqlite", feature = "openai"))]
+fn read_embedding_dim_from_db(path: &Path) -> Result<usize> {
+    let conn = rusqlite::Connection::open(path)?;
+    let sql: String = conn.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notes_vec'",
+        [],
+        |row| row.get(0),
+    )?;
+    let start = sql
+        .find("embedding float[")
+        .map(|index| index + "embedding float[".len())
+        .ok_or_else(|| KartaError::Config(format!("notes_vec schema missing embedding dimension: {sql}")))?;
+    let end = sql[start..]
+        .find(']')
+        .ok_or_else(|| KartaError::Config(format!("notes_vec schema missing closing bracket: {sql}")))?;
+    sql[start..start + end]
+        .parse()
+        .map_err(|_| KartaError::Config(format!("invalid embedding dimension in notes_vec schema: {sql}")))
+}
+
+#[cfg(all(test, feature = "sqlite-vec", feature = "sqlite", feature = "openai"))]
+mod embedding_dim_tests {
+    use super::*;
+    use async_trait::async_trait;
+    use tempfile::TempDir;
+
+    struct FailingLlm;
+
+    #[async_trait]
+    impl LlmProvider for FailingLlm {
+        async fn chat(
+            &self,
+            _messages: &[crate::llm::ChatMessage],
+            _config: &crate::llm::GenConfig,
+        ) -> Result<crate::llm::ChatResponse> {
+            Err(KartaError::Llm("probe unavailable".into()))
+        }
+
+        async fn embed(&self, _texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+            Err(KartaError::Llm("probe unavailable".into()))
+        }
+
+        fn model_id(&self) -> &str {
+            "failing"
+        }
+
+        fn embedding_model_id(&self) -> &str {
+            "failing"
+        }
+    }
+
+    #[tokio::test]
+    async fn fresh_store_rejects_a_failed_embedding_probe() {
+        let dir = TempDir::new().unwrap();
+        let error = resolve_embedding_dim(&FailingLlm, dir.path().to_str().unwrap())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, KartaError::Config(message) if message.contains("refusing to guess")));
+        assert!(!dir.path().join("karta.db").exists());
+    }
+
+    #[tokio::test]
+    async fn existing_store_uses_on_disk_dimension_without_probing() {
+        let dir = TempDir::new().unwrap();
+        let data_dir = dir.path().to_str().unwrap();
+        let store = crate::store::sqlite_vec::SqliteVectorStore::new(data_dir, 768)
+            .await
+            .unwrap();
+        drop(store);
+
+        let dimension = resolve_embedding_dim(&FailingLlm, data_dir).await.unwrap();
+
+        assert_eq!(dimension, 768);
     }
 }
